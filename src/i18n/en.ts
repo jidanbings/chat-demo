@@ -110,6 +110,33 @@ export const en = {
   confirm: 'Confirm',
   apiKeyInvalid: 'Invalid API Key. Please check it and try again.',
   apiKeyVerificationFailed: 'Verification failed: {message}',
+  apiConfigTitle: 'API settings',
+  apiConfigEdit: 'Edit API settings',
+  apiConfigProtocol: 'API format',
+  apiConfigProtocolDeepSeek: 'DeepSeek compatible',
+  apiConfigProtocolOpenAI: 'OpenAI compatible',
+  apiConfigBaseUrl: 'API URL',
+  apiConfigBaseUrlPlaceholder: 'https://api.deepseek.com',
+  apiConfigModel: 'Model',
+  apiConfigModelPlaceholder: 'e.g. deepseek-flash or gpt-4o-mini',
+  apiConfigKey: 'API Key',
+  apiConfigKeyPlaceholder: 'Enter your API Key',
+  apiConfigKeyKeepPlaceholder: 'Leave blank to keep the saved key',
+  apiConfigSave: 'Verify and save',
+  apiConfigSaveAnyway: 'Save anyway',
+  apiConfigSaveAnywayHint:
+    'If the provider does not support /models, you can skip verification and save.',
+  apiConfigHint:
+    'Your API key and URL are stored only in this browser. Requests go directly to the URL you enter.',
+  apiConfigCompatibility:
+    'DeepSeek compatible uses /anthropic/v1/messages. OpenAI compatible uses /chat/completions and supports basic text chat only; search, attachments, and speech are unavailable.',
+  apiConfigCorsHint: 'The provider must allow cross-origin requests (CORS) from this page.',
+  apiConfigUrlInvalid:
+    'Enter a valid http(s) API URL without credentials, query parameters, or a fragment.',
+  apiConfigModelRequired: 'Enter a model name.',
+  apiConfigKeyRequired: 'Enter an API Key.',
+  openAICompatibleUnsupported:
+    'This feature is not available in OpenAI-compatible mode. Remove attachments or switch to a DeepSeek-compatible API.',
   historyImport: 'Import chat history',
   historyImportConfirm: 'Import',
   historyImportConfirmTitle: 'Import chat history?',

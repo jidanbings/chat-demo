@@ -45,6 +45,17 @@ API Key 和设置保存在浏览器 localStorage，会话及附件原件保存�
 
 设置 → 数据管理 → 删除所有对话，会在确认后清空全部本地会话、附件原件和未发送的草稿，停止正在生成的回复并回到新对话。API Key 和其他设置保留，已上传到 API 服务的文件不受影响。
 
+## 接入自己的第三方 API
+
+访客无需重新构建站点，可以在 **设置 → 数据管理 → API 设置** 中填写自己的 **API 地址、接口类型、模型和 API Key**，点击 **验证并保存** 后使用。
+
+| 接口类型      | 请求端点                           | 说明                                                                                                                                                                                                                 |
+| ------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DeepSeek 兼容 | `<API 地址>/anthropic/v1/messages` | 服务商实现相应扩展时，支持附件、语音、联网搜索、自动标题等完整能力。地址可填 `https://api.deepseek.com` 或兼容中转站根地址；粘贴完整端点会自动归一化。                                                               |
+| OpenAI 兼容   | `<API 地址>/chat/completions`      | 支持基础流式文本对话；附件、语音输入/朗读、智能搜索和自动标题不可用。服务商返回的 `reasoning_content` / `reasoning` 会显示为思考内容。地址应包含版本路径（如 `https://api.openai.com/v1`）；只填域名会自动补 `/v1`。 |
+
+API 地址、模型、接口类型和 Key 只保存在当前浏览器 localStorage。浏览器会把请求（包含 Key 和对话内容）直接发往你填写的地址，本项目静态站点不代理也不存储这些数据。服务商需允许来自当前页面域名的跨域请求（CORS）。「验证并保存」会调用 `GET /models`；服务商未实现该接口时，可用「仍然保存」跳过验证。默认仍是 DeepSeek 官方接口（`https://api.deepseek.com`）和 `deepseek-flash` 模型。Anthropic 原生 `/v1/messages` + `x-api-key` 接口不在支持范围内。
+
 ## 开发
 
 | 命令          | 用途                |
@@ -55,7 +66,7 @@ API Key 和设置保存在浏览器 localStorage，会话及附件原件保存�
 | `pnpm lint`   | oxlint 检查         |
 | `pnpm format` | oxfmt 格式化        |
 
-[rspack.config.ts](rspack.config.ts) 默认连接 `https://api.deepseek.com`。`createConfig({ apiOrigin, devServer })` 支持自定义 API 地址和开发服务器代理。
+[rspack.config.ts](rspack.config.ts) 以 `https://api.deepseek.com` 作为构建期默认地址。`createConfig({ apiOrigin, devServer })` 可修改该默认值和开发服务器代理；访客也可以在运行时于设置中覆盖 API 地址、接口类型和模型。
 
 聊天默认使用 `deepseek-flash`，通过 Anthropic 兼容的 Messages / Files API 通信；语音使用 ASR / TTS 接口。请求使用搜索、链接阅读、标题和 `latest_reminder` 等扩展，接入服务需支持相应能力。附件实际支持的格式以服务端校验为准。
 

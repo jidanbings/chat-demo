@@ -1,0 +1,347 @@
+import { ApiError } from './apiError.js'
+import { readServerSentEvents } from './sse.js'
+import type { CreateMessageRequest, MessageStreamEvent, MessageUsage, StopReason } from './types.js'
+
+type OpenAIMessage = { role: 'system' | 'user' | 'assistant'; content: string }
+
+type OpenAIRequest = {
+  model: string
+  messages: OpenAIMessage[]
+  stream: true
+}
+
+type OpenAIUsage = {
+  prompt_tokens?: number
+  completion_tokens?: number
+}
+
+type OpenAIChunk = {
+  error?: { message?: string } | string
+  choices?: Array<{
+    delta?: {
+      content?: string | null
+      reasoning_content?: string | null
+      reasoning?: string | null
+    }
+    finish_reason?: string | null
+  }>
+  usage?: OpenAIUsage | null
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const textOf = (
+  content: Extract<CreateMessageRequest['messages'][number], { role: 'user' }>['content']
+) => {
+  if (typeof content === 'string') {
+    return content
+  }
+  return content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
+}
+
+/**
+ * 只转换基础文本对话。DeepSeek 专属的 latest_reminder、服务端工具、安全审核和标题扩展
+ * 不下发给 OpenAI 兼容服务；历史思考也不回传。
+ */
+export const toOpenAIRequest = (body: CreateMessageRequest): OpenAIRequest => {
+  const messages: OpenAIMessage[] = []
+  if (body.system.trim()) {
+    messages.push({ role: 'system', content: body.system })
+  }
+  for (const message of body.messages) {
+    if (message.role === 'latest_reminder') {
+      continue
+    }
+    if (message.role === 'user') {
+      const content = textOf(message.content)
+      if (content) {
+        messages.push({ role: 'user', content })
+      }
+      continue
+    }
+    const content = message.content
+      .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+      .join('')
+    if (content) {
+      messages.push({ role: 'assistant', content })
+    }
+  }
+  return { model: body.model, messages, stream: true }
+}
+
+const mapStopReason = (reason: string | null | undefined): StopReason => {
+  switch (reason) {
+    case 'length':
+      return 'max_tokens'
+    case 'tool_calls':
+    case 'function_call':
+      return 'tool_use'
+    case 'content_filter':
+      return 'refusal'
+    default:
+      return 'end_turn'
+  }
+}
+
+const toUsage = (usage: OpenAIUsage | null | undefined): MessageUsage => ({
+  input_tokens: usage?.prompt_tokens ?? 0,
+  cache_creation_input_tokens: 0,
+  cache_read_input_tokens: 0,
+  output_tokens: usage?.completion_tokens ?? 0,
+})
+
+const messageId = () => `msg_${Date.now().toString(36)}`
+
+const errorMessage = (error: unknown): string => {
+  if (typeof error === 'string') {
+    return error
+  }
+  if (isRecord(error) && typeof error.message === 'string') {
+    return error.message
+  }
+  return 'OpenAI 兼容服务返回了错误'
+}
+
+const readErrorResponse = async (response: Response): Promise<ApiError> => {
+  const text = await response.text().catch(() => '')
+  let message = text || response.statusText
+  try {
+    const payload: unknown = JSON.parse(text)
+    if (isRecord(payload) && payload.error !== undefined) {
+      message = errorMessage(payload.error)
+    }
+  } catch {
+    // 非 JSON 响应体直接展示原文
+  }
+  return new ApiError('http', message, response.status)
+}
+
+type OpenAIStreamOptions = {
+  apiKey: string
+  baseUrl: string
+  body: CreateMessageRequest
+  signal: AbortSignal
+}
+
+/**
+ * 浏览器直连 OpenAI 兼容的 /chat/completions，并把响应重新产出为前端使用的
+ * Anthropic Messages 事件序列。这样上层会话、消息分支和停止生成逻辑都不需要区分协议。
+ */
+export async function* streamOpenAICompatible({
+  apiKey,
+  baseUrl,
+  body,
+  signal,
+}: OpenAIStreamOptions): AsyncGenerator<MessageStreamEvent> {
+  let response: Response
+  try {
+    response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify(toOpenAIRequest(body)),
+      signal,
+    })
+  } catch (error) {
+    if (signal.aborted) {
+      throw error
+    }
+    throw new ApiError('network', error instanceof Error ? error.message : String(error))
+  }
+  if (!response.ok) {
+    throw await readErrorResponse(response)
+  }
+
+  const contentType = response.headers.get('Content-Type') ?? ''
+  if (contentType.includes('application/json')) {
+    const payload: unknown = await response.json()
+    if (isRecord(payload) && payload.error !== undefined) {
+      throw new ApiError('stream', errorMessage(payload.error))
+    }
+    if (!isRecord(payload)) {
+      throw new ApiError('protocol', 'OpenAI 兼容服务返回了无法识别的响应')
+    }
+    const choice = Array.isArray(payload.choices)
+      ? (payload.choices[0] as Record<string, unknown> | undefined)
+      : undefined
+    const message = isRecord(choice?.message) ? choice.message : undefined
+    const text = typeof message?.content === 'string' ? message.content : ''
+    const thinking =
+      typeof message?.reasoning_content === 'string'
+        ? message.reasoning_content
+        : typeof message?.reasoning === 'string'
+          ? message.reasoning
+          : ''
+    if (!text && !thinking) {
+      throw new ApiError('stream', '服务商返回了空响应，请检查模型名称或接口兼容性')
+    }
+    yield {
+      type: 'message_start',
+      message: {
+        id: messageId(),
+        model: body.model,
+        usage: toUsage(payload.usage as OpenAIUsage | undefined),
+      },
+    }
+    let index = 0
+    if (thinking) {
+      yield {
+        type: 'content_block_start',
+        index,
+        content_block: { type: 'thinking', thinking: '', signature: '' },
+      }
+      yield {
+        type: 'content_block_delta',
+        index,
+        delta: { type: 'thinking_delta', thinking },
+      }
+      yield { type: 'content_block_stop', index }
+      index++
+    }
+    if (text) {
+      yield { type: 'content_block_start', index, content_block: { type: 'text', text: '' } }
+      yield { type: 'content_block_delta', index, delta: { type: 'text_delta', text } }
+      yield { type: 'content_block_stop', index }
+    }
+    yield {
+      type: 'message_delta',
+      delta: {
+        stop_reason: mapStopReason(
+          typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined
+        ),
+        stop_sequence: null,
+      },
+      usage: toUsage(payload.usage as OpenAIUsage | undefined),
+    }
+    yield { type: 'message_stop' }
+    return
+  }
+
+  if (!response.body) {
+    throw new ApiError('protocol', 'OpenAI 兼容服务返回了空响应体')
+  }
+
+  let started = false
+  let active: { kind: 'text' | 'thinking'; index: number } | null = null
+  let nextIndex = 0
+  let finishReason: string | null | undefined
+  let usage: MessageUsage | null = null
+  let sawContent = false
+  let sawDone = false
+
+  const closeActive = (): MessageStreamEvent[] => {
+    if (!active) {
+      return []
+    }
+    const event: MessageStreamEvent = { type: 'content_block_stop', index: active.index }
+    active = null
+    return [event]
+  }
+
+  const start = (): MessageStreamEvent => {
+    started = true
+    return {
+      type: 'message_start',
+      message: { id: messageId(), model: body.model, usage: toUsage(null) },
+    }
+  }
+
+  for await (const { data } of readServerSentEvents(response.body, signal)) {
+    if (data.trim() === '[DONE]') {
+      sawDone = true
+      break
+    }
+    let chunk: OpenAIChunk
+    try {
+      chunk = JSON.parse(data) as OpenAIChunk
+    } catch {
+      continue
+    }
+    if (chunk.error !== undefined) {
+      throw new ApiError('stream', errorMessage(chunk.error))
+    }
+    if (chunk.usage) {
+      usage = toUsage(chunk.usage)
+    }
+    const choice = chunk.choices?.[0]
+    if (!choice) {
+      continue
+    }
+    if (!started) {
+      yield start()
+    }
+    if (choice.finish_reason) {
+      finishReason = choice.finish_reason
+    }
+    const thinking =
+      typeof choice.delta?.reasoning_content === 'string'
+        ? choice.delta.reasoning_content
+        : typeof choice.delta?.reasoning === 'string'
+          ? choice.delta.reasoning
+          : ''
+    if (thinking) {
+      sawContent = true
+      if (active?.kind !== 'thinking') {
+        for (const event of closeActive()) {
+          yield event
+        }
+        active = { kind: 'thinking', index: nextIndex++ }
+        yield {
+          type: 'content_block_start',
+          index: active.index,
+          content_block: { type: 'thinking', thinking: '', signature: '' },
+        }
+      }
+      yield {
+        type: 'content_block_delta',
+        index: active.index,
+        delta: { type: 'thinking_delta', thinking },
+      }
+    }
+    const text = typeof choice.delta?.content === 'string' ? choice.delta.content : ''
+    if (text) {
+      sawContent = true
+      if (active?.kind !== 'text') {
+        for (const event of closeActive()) {
+          yield event
+        }
+        active = { kind: 'text', index: nextIndex++ }
+        yield {
+          type: 'content_block_start',
+          index: active.index,
+          content_block: { type: 'text', text: '' },
+        }
+      }
+      yield {
+        type: 'content_block_delta',
+        index: active.index,
+        delta: { type: 'text_delta', text },
+      }
+    }
+  }
+
+  if (!sawContent) {
+    throw new ApiError(
+      'stream',
+      sawDone || finishReason
+        ? '服务商返回了空响应，请检查模型名称或接口兼容性'
+        : '服务商没有返回任何内容，请检查接口地址、模型名称和跨域设置'
+    )
+  }
+  if (!started) {
+    yield start()
+  }
+  for (const event of closeActive()) {
+    yield event
+  }
+  yield {
+    type: 'message_delta',
+    delta: { stop_reason: mapStopReason(finishReason), stop_sequence: null },
+    usage: usage ?? toUsage(null),
+  }
+  yield { type: 'message_stop' }
+}

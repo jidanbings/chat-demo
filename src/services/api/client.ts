@@ -1,5 +1,7 @@
-import { translate, type TranslationMessage } from '../../i18n/index.js'
 import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
+import { useSettings } from '../settings.js'
+import { ApiError } from './apiError.js'
+import { streamOpenAICompatible } from './openai.js'
 import { readMessageEvent } from './parseEvent.js'
 import { readServerSentEvents } from './sse.js'
 import type {
@@ -10,37 +12,15 @@ import type {
   MessageStreamEvent,
 } from './types.js'
 
-/** 构建期 API 地址，默认 https://api.deepseek.com；本地开发支持开发服务器代理 */
-export const API_ORIGIN = __API_ORIGIN__
-/** Anthropic 兼容接口的前缀 */
-const ANTHROPIC_BASE_URL = `${API_ORIGIN}/anthropic/v1`
+export { ApiError } from './apiError.js'
+export type { ApiErrorKind } from './apiError.js'
+
 /** 引用 Files API 上传的图片、调用 Anthropic 兼容 Files API 时必须携带 */
 const FILES_BETA = 'files-api-2025-04-14'
 
-export type ApiErrorKind =
-  /** 非 2xx 响应 */
-  | 'http'
-  /** 流中返回的错误帧（如等待生成超时），随后连接关闭 */
-  | 'stream'
-  /** 请求没有到达服务端（断网、跨域被拦截等） */
-  | 'network'
-  /** 流在 message_stop 之前结束 */
-  | 'interrupted'
-  /** 响应不符合协议（如非 SSE 响应） */
-  | 'protocol'
-
-export class ApiError extends Error {
-  readonly localMessage?: TranslationMessage
-
-  constructor(
-    readonly kind: ApiErrorKind,
-    message: string | TranslationMessage,
-    readonly status?: number
-  ) {
-    super(typeof message === 'string' ? message : translate(message.key, message.params))
-    this.name = 'ApiError'
-    this.localMessage = typeof message === 'string' ? undefined : message
-  }
+const currentApi = () => {
+  const { apiBaseUrl, apiProtocol } = useSettings.getState()
+  return { apiBaseUrl: apiBaseUrl.replace(/\/+$/, ''), apiProtocol }
 }
 
 const isErrorBody = (value: unknown): value is ApiErrorBody =>
@@ -90,12 +70,16 @@ const anthropicHeaders = (apiKey: string, beta: boolean): Record<string, string>
   ...(beta ? { 'anthropic-beta': FILES_BETA } : {}),
 })
 
-/** 用 GET /models 校验 API Key（不产生费用） */
-export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promise<void> => {
-  await request(`${API_ORIGIN}/models`, {
+/** 用 GET /models 校验 API Key（不产生费用）；可校验尚未保存的表单地址。 */
+export const verifyApiKey = async (
+  apiKey: string,
+  options?: { apiBaseUrl?: string; signal?: AbortSignal }
+): Promise<void> => {
+  const apiBaseUrl = (options?.apiBaseUrl ?? currentApi().apiBaseUrl).replace(/\/+$/, '')
+  await request(`${apiBaseUrl}/models`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${apiKey}` },
-    signal,
+    signal: options?.signal,
   })
 }
 
@@ -109,12 +93,16 @@ export const uploadFile = async (
   purpose: FilePurpose | null,
   signal?: AbortSignal
 ): Promise<FileObject> => {
+  const { apiBaseUrl, apiProtocol } = currentApi()
+  if (apiProtocol === 'openai') {
+    throw new ApiError('http', { key: 'openAICompatibleUnsupported' }, 400)
+  }
   const form = new FormData()
   if (purpose) {
     form.append('purpose', purpose)
   }
   form.append('file', purpose === null ? await resizeUploadImage(file, signal) : file)
-  const response = await request(`${ANTHROPIC_BASE_URL}/files`, {
+  const response = await request(`${apiBaseUrl}/anthropic/v1/files`, {
     method: 'POST',
     headers: anthropicHeaders(apiKey, true),
     body: form,
@@ -125,7 +113,11 @@ export const uploadFile = async (
 
 /** DELETE /anthropic/v1/files/{file_id} */
 export const deleteFile = async (apiKey: string, fileId: string): Promise<void> => {
-  await request(`${ANTHROPIC_BASE_URL}/files/${encodeURIComponent(fileId)}`, {
+  const { apiBaseUrl, apiProtocol } = currentApi()
+  if (apiProtocol === 'openai') {
+    throw new ApiError('http', { key: 'openAICompatibleUnsupported' }, 400)
+  }
+  await request(`${apiBaseUrl}/anthropic/v1/files/${encodeURIComponent(fileId)}`, {
     method: 'DELETE',
     headers: anthropicHeaders(apiKey, true),
   })
@@ -147,7 +139,12 @@ export async function* streamMessage(
   body: CreateMessageRequest,
   signal: AbortSignal
 ): AsyncGenerator<MessageStreamEvent> {
-  const response = await request(`${ANTHROPIC_BASE_URL}/messages`, {
+  const { apiBaseUrl, apiProtocol } = currentApi()
+  if (apiProtocol === 'openai') {
+    yield* streamOpenAICompatible({ apiKey, baseUrl: apiBaseUrl, body, signal })
+    return
+  }
+  const response = await request(`${apiBaseUrl}/anthropic/v1/messages`, {
     method: 'POST',
     headers: {
       ...anthropicHeaders(apiKey, hasFile(body)),

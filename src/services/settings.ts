@@ -1,5 +1,11 @@
 import { create } from 'zustand'
 import type { TtsVoice } from './api/speech.js'
+import {
+  DEFAULT_API_BASE_URL,
+  DEFAULT_API_MODEL,
+  normalizeApiBaseUrl,
+  type ApiProtocol,
+} from './api/endpoint.js'
 import { normalizeLocation, type UserLocation } from './location.js'
 
 export type Locale = 'zh-CN' | 'en-US'
@@ -10,6 +16,12 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 /** 本机设置，存 localStorage：API Key、语言、主题、位置、朗读音色、深度思考与智能搜索开关、侧边栏收起状态 */
 type Settings = {
   apiKey: string | null
+  /** 访客自定义的 API 根地址（已归一化），空字符串不会写入 */
+  apiBaseUrl: string
+  /** 访客自定义的模型名 */
+  apiModel: string
+  /** 访客选择的接口协议 */
+  apiProtocol: ApiProtocol
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
@@ -21,6 +33,9 @@ type Settings = {
 
 const KEYS = {
   apiKey: 'chat-demo:api-key',
+  apiBaseUrl: 'chat-demo:api-base-url',
+  apiModel: 'chat-demo:api-model',
+  apiProtocol: 'chat-demo:api-protocol',
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
   themePreference: 'chat-demo:theme-preference',
@@ -87,8 +102,21 @@ const initialThemePreference = (): ThemePreference => {
 /** 未保存过时使用服务端默认音色 stella（海星） */
 const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide' : 'stella')
 
+const initialApiProtocol = (): ApiProtocol =>
+  read(KEYS.apiProtocol) === 'openai' ? 'openai' : 'deepseek'
+
+const initialApiBaseUrl = (): string => {
+  const protocol = initialApiProtocol()
+  return normalizeApiBaseUrl(read(KEYS.apiBaseUrl) ?? '', protocol) ?? DEFAULT_API_BASE_URL
+}
+
+const initialApiModel = (): string => read(KEYS.apiModel)?.trim() || DEFAULT_API_MODEL
+
 export const useSettings = create<Settings>(() => ({
   apiKey: read(KEYS.apiKey),
+  apiBaseUrl: initialApiBaseUrl(),
+  apiModel: initialApiModel(),
+  apiProtocol: initialApiProtocol(),
   locale: initialLocale(),
   location: initialLocation(),
   themePreference: initialThemePreference(),
@@ -119,9 +147,18 @@ export const setTtsVoice = (ttsVoice: TtsVoice) => {
   useSettings.setState({ ttsVoice })
 }
 
-export const setApiKey = (apiKey: string | null) => {
-  write(KEYS.apiKey, apiKey)
-  useSettings.setState({ apiKey })
+/** 保存访客填写的 API 配置；Key 只存当前浏览器，不发送到本项目自己的服务器。 */
+export const setApiConfig = (config: {
+  apiKey: string
+  apiBaseUrl: string
+  apiModel: string
+  apiProtocol: ApiProtocol
+}) => {
+  write(KEYS.apiKey, config.apiKey)
+  write(KEYS.apiBaseUrl, config.apiBaseUrl)
+  write(KEYS.apiModel, config.apiModel)
+  write(KEYS.apiProtocol, config.apiProtocol)
+  useSettings.setState(config)
 }
 
 export const setThinking = (thinking: boolean) => {

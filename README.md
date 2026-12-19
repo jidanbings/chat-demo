@@ -45,6 +45,17 @@ History import and export in Settings use ZIP archives. After confirmation and s
 
 Settings → Data → Delete all chats clears all local conversations, original attachments, and unsent drafts after confirmation. It stops ongoing replies and returns to a new chat. Your API key and settings are preserved; files already uploaded to the API service are not deleted.
 
+## Bring your own API
+
+Visitors can use a third-party API without rebuilding the site. Open **Settings → Data → API settings**, choose an **API format**, enter the **API URL**, **Model**, and your own **API key**, then select **Verify and save**.
+
+| API format          | Request endpoint                  | Notes                                                                                                                                                                                                                                                                   |
+| ------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DeepSeek compatible | `<API URL>/anthropic/v1/messages` | Supports the full DeepSeek extension set when the provider implements it (files, speech, search, titles). The URL can be `https://api.deepseek.com` or a compatible relay root; a pasted full endpoint is normalized.                                                   |
+| OpenAI compatible   | `<API URL>/chat/completions`      | Basic streaming text chat. Attachments, voice input/read-aloud, smart search, and automatic titles are unavailable. `reasoning_content` / `reasoning` is shown as thinking. Include the version path, e.g. `https://api.openai.com/v1`; a bare domain gets `/v1` added. |
+
+The URL, model, format, and key are saved only in this browser's localStorage. The browser sends requests (including the key and message content) directly to the URL you enter; this static site does not proxy or store them. The provider must allow cross-origin requests (CORS) from the page's origin. **Verify and save** calls `GET /models`; if a provider does not implement it, use **Save anyway**. The default remains the official DeepSeek API (`https://api.deepseek.com`) with the `deepseek-flash` model. An Anthropic-native `/v1/messages` endpoint using `x-api-key` is not directly supported.
+
 ## Development
 
 | Command       | Description                  |
@@ -55,7 +66,7 @@ Settings → Data → Delete all chats clears all local conversations, original 
 | `pnpm lint`   | Lint with oxlint             |
 | `pnpm format` | Format with oxfmt            |
 
-[rspack.config.ts](rspack.config.ts) uses `https://api.deepseek.com` by default. Use `createConfig({ apiOrigin, devServer })` to customize the API origin and development server proxy.
+[rspack.config.ts](rspack.config.ts) uses `https://api.deepseek.com` as the build-time default. Use `createConfig({ apiOrigin, devServer })` to customize that default and the development server proxy; visitors can override the API URL, format, and model at runtime in Settings.
 
 Chat uses `deepseek-flash` by default through Anthropic-compatible Messages / Files APIs. Speech features use ASR / TTS endpoints. Requests include extensions for search, link reading, titles, and `latest_reminder`, so the configured service must support the corresponding capabilities. Supported attachment formats are determined by server-side validation.
 
