@@ -119,6 +119,8 @@ export const en = {
   apiConfigBaseUrlPlaceholder: 'https://api.deepseek.com',
   apiConfigModel: 'Model',
   apiConfigModelPlaceholder: 'e.g. deepseek-flash or gpt-4o-mini',
+  apiConfigTranscribeModel: 'Speech recognition model',
+  apiConfigTranscribeModelPlaceholder: 'e.g. whisper-1',
   apiConfigKey: 'API Key',
   apiConfigKeyPlaceholder: 'Enter your API Key',
   apiConfigKeyKeepPlaceholder: 'Leave blank to keep the saved key',
@@ -129,14 +131,16 @@ export const en = {
   apiConfigHint:
     'Your API key and URL are stored only in this browser. Requests go directly to the URL you enter.',
   apiConfigCompatibility:
-    'DeepSeek compatible uses /anthropic/v1/messages. OpenAI compatible uses /chat/completions and supports text and image chat with a vision-capable model; search, non-image attachments, and speech are unavailable.',
+    'DeepSeek compatible uses /anthropic/v1/messages. OpenAI compatible uses /chat/completions and supports image chat and voice input with vision and speech-recognition models respectively (speech recognition defaults to whisper-1); search, non-image attachments, and read-aloud are unavailable.',
   apiConfigCorsHint: 'The provider must allow cross-origin requests (CORS) from this page.',
   apiConfigUrlInvalid:
     'Enter a valid http(s) API URL without credentials, query parameters, or a fragment.',
   apiConfigModelRequired: 'Enter a model name.',
   apiConfigKeyRequired: 'Enter an API Key.',
   openAICompatibleUnsupported:
-    'This feature is not available in OpenAI-compatible mode. Remove non-image attachments or switch to a DeepSeek-compatible API.',
+    'This feature is not available in OpenAI-compatible mode. Switch to a DeepSeek-compatible API.',
+  openAICompatibleAttachmentUnsupported:
+    'OpenAI-compatible mode supports image attachments only. Remove non-image attachments or switch to a DeepSeek-compatible API.',
   historyImport: 'Import chat history',
   historyImportConfirm: 'Import',
   historyImportConfirmTitle: 'Import chat history?',
@@ -191,6 +195,7 @@ export const en = {
   voiceInputNoDevice: 'No microphone detected',
   voiceInputTooLong: 'Recording is too long. Please shorten it and try again.',
   voiceInputFailed: 'Speech recognition failed. Please try again later.',
+  voiceInputFailedDetail: 'Speech recognition failed: {message}',
   voiceInputEmpty: 'No speech detected',
   voiceInputLimitReached: 'Maximum recording length reached',
   voiceInputRequiresHttps: 'Voice input requires HTTPS',

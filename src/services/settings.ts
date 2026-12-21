@@ -3,6 +3,7 @@ import type { TtsVoice } from './api/speech.js'
 import {
   DEFAULT_API_BASE_URL,
   DEFAULT_API_MODEL,
+  DEFAULT_TRANSCRIBE_MODEL,
   normalizeApiBaseUrl,
   type ApiProtocol,
 } from './api/endpoint.js'
@@ -20,6 +21,8 @@ type Settings = {
   apiBaseUrl: string
   /** 访客自定义的模型名 */
   apiModel: string
+  /** OpenAI 兼容模式下用于语音输入的转写模型 */
+  apiTranscribeModel: string
   /** 访客选择的接口协议 */
   apiProtocol: ApiProtocol
   locale: Locale
@@ -35,6 +38,7 @@ const KEYS = {
   apiKey: 'chat-demo:api-key',
   apiBaseUrl: 'chat-demo:api-base-url',
   apiModel: 'chat-demo:api-model',
+  apiTranscribeModel: 'chat-demo:api-transcribe-model',
   apiProtocol: 'chat-demo:api-protocol',
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
@@ -112,10 +116,14 @@ const initialApiBaseUrl = (): string => {
 
 const initialApiModel = (): string => read(KEYS.apiModel)?.trim() || DEFAULT_API_MODEL
 
+const initialApiTranscribeModel = (): string =>
+  read(KEYS.apiTranscribeModel)?.trim() || DEFAULT_TRANSCRIBE_MODEL
+
 export const useSettings = create<Settings>(() => ({
   apiKey: read(KEYS.apiKey),
   apiBaseUrl: initialApiBaseUrl(),
   apiModel: initialApiModel(),
+  apiTranscribeModel: initialApiTranscribeModel(),
   apiProtocol: initialApiProtocol(),
   locale: initialLocale(),
   location: initialLocation(),
@@ -152,11 +160,13 @@ export const setApiConfig = (config: {
   apiKey: string
   apiBaseUrl: string
   apiModel: string
+  apiTranscribeModel: string
   apiProtocol: ApiProtocol
 }) => {
   write(KEYS.apiKey, config.apiKey)
   write(KEYS.apiBaseUrl, config.apiBaseUrl)
   write(KEYS.apiModel, config.apiModel)
+  write(KEYS.apiTranscribeModel, config.apiTranscribeModel)
   write(KEYS.apiProtocol, config.apiProtocol)
   useSettings.setState(config)
 }

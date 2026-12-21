@@ -118,6 +118,9 @@ const sessionAccess = new Map<string, number>()
 const unsavedSessions = new Set<string>()
 /** 保存失败时保留原件，重试成功后才释放。 */
 const pendingFiles = new Map<string, db.StoredFile[]>()
+/** OpenAI 内嵌图片的压缩结果缓存：同一附件在后续轮次直接复用，避免重复解码和转码。 */
+const INLINE_IMAGE_CACHE_LIMIT = 24
+const inlineImageCache = new Map<string, string>()
 const deletingSessions = new Set<string>()
 const deletionTasks = new Set<Promise<boolean>>()
 const streamFlushes = new Map<string, () => void>()
@@ -425,6 +428,7 @@ export const replaceHistory = async (write: () => Promise<void>): Promise<number
     sessionAccess.clear()
     unsavedSessions.clear()
     pendingFiles.clear()
+    inlineImageCache.clear()
     clearAllDrafts()
     set({
       ready: true,
@@ -842,7 +846,7 @@ const prepareFiles = async (sessionId: string, request: Request, signal: AbortSi
   if (useSettings.getState().apiProtocol === 'openai') {
     // OpenAI 兼容模式没有 Files API：图片直接用本地原件，非图片附件仍不支持。
     if (request.question.files.some((file) => !file.isImage)) {
-      throw new ApiError('http', { key: 'openAICompatibleUnsupported' }, 400)
+      throw new ApiError('http', { key: 'openAICompatibleAttachmentUnsupported' }, 400)
     }
     return request
   }
@@ -940,13 +944,29 @@ const loadInlineImage = async (
   signal: AbortSignal
 ): Promise<string | null> => {
   throwIfAborted(signal)
+  const cached = inlineImageCache.get(source.id)
+  if (cached !== undefined) {
+    // Map 保持插入顺序：命中后移到末尾，超过上限时淘汰最久未使用的图片。
+    inlineImageCache.delete(source.id)
+    inlineImageCache.set(source.id, cached)
+    return cached
+  }
   const pending = pendingFiles.get(sessionId)?.find((file) => file.id === source.id)?.blob
   const blob = pending ?? (await db.loadFile(source.id))
   if (!blob) {
     return null
   }
   throwIfAborted(signal)
-  return imageBlobToDataUrl(blob, { mimeType: source.media_type, signal })
+  const url = await imageBlobToDataUrl(blob, { mimeType: source.media_type, signal })
+  inlineImageCache.set(source.id, url)
+  while (inlineImageCache.size > INLINE_IMAGE_CACHE_LIMIT) {
+    const oldest = inlineImageCache.keys().next().value
+    if (oldest === undefined) {
+      break
+    }
+    inlineImageCache.delete(oldest)
+  }
+  return url
 }
 
 /**

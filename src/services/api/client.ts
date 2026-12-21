@@ -95,7 +95,7 @@ export const uploadFile = async (
 ): Promise<FileObject> => {
   const { apiBaseUrl, apiProtocol } = currentApi()
   if (apiProtocol === 'openai') {
-    throw new ApiError('http', { key: 'openAICompatibleUnsupported' }, 400)
+    throw new ApiError('http', { key: 'openAICompatibleAttachmentUnsupported' }, 400)
   }
   const form = new FormData()
   if (purpose) {

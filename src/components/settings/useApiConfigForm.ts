@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import { ApiError, verifyApiKey } from '../../services/api/client.js'
-import { normalizeApiBaseUrl, type ApiProtocol } from '../../services/api/endpoint.js'
+import {
+  DEFAULT_TRANSCRIBE_MODEL,
+  normalizeApiBaseUrl,
+  type ApiProtocol,
+} from '../../services/api/endpoint.js'
 import { classifyApiError } from '../../services/api/errors.js'
 import { setApiConfig, useSettings } from '../../services/settings.js'
 import { useTranslate, type TranslationKey } from '../../i18n/index.js'
@@ -15,6 +19,7 @@ export const useApiConfigForm = (onSaved?: () => void) => {
   const [protocol, setProtocolState] = useState<ApiProtocol>(saved.apiProtocol)
   const [baseUrl, setBaseUrlState] = useState(saved.apiBaseUrl)
   const [model, setModelState] = useState(saved.apiModel)
+  const [transcribeModel, setTranscribeModelState] = useState(saved.apiTranscribeModel)
   const [key, setKeyState] = useState('')
   const [verifying, setVerifying] = useState(false)
   const [failure, setFailure] = useState<{ cause: unknown } | null>(null)
@@ -57,6 +62,7 @@ export const useApiConfigForm = (onSaved?: () => void) => {
       setFailure(null)
       return null
     }
+    const apiTranscribeModel = transcribeModel.trim() || DEFAULT_TRANSCRIBE_MODEL
     const apiKey = key.trim() || saved.apiKey
     if (!apiKey) {
       setValidationError('apiConfigKeyRequired')
@@ -64,7 +70,7 @@ export const useApiConfigForm = (onSaved?: () => void) => {
       return null
     }
     setValidationError(null)
-    return { apiKey, apiBaseUrl, apiModel, apiProtocol: protocol }
+    return { apiKey, apiBaseUrl, apiModel, apiTranscribeModel, apiProtocol: protocol }
   }
 
   const save = (config: NonNullable<ReturnType<typeof prepare>>) => {
@@ -114,10 +120,12 @@ export const useApiConfigForm = (onSaved?: () => void) => {
     protocol,
     baseUrl,
     model,
+    transcribeModel,
     key,
     setProtocol: update(setProtocolState),
     setBaseUrl: update(setBaseUrlState),
     setModel: update(setModelState),
+    setTranscribeModel: update(setTranscribeModelState),
     setKey: update(setKeyState),
     verifying,
     error,

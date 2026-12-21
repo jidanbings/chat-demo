@@ -48,10 +48,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** 把本地图片引用解析为 data URL；返回 null 表示原件缺失，跳过该图片。 */
 export type OpenAIResolveImage = (source: LocalImageBlockParam['source']) => Promise<string | null>
 
-const userContent = async (
+const userContent = (
   content: Extract<MessageParam, { role: 'user' }>['content'],
-  resolveImage?: OpenAIResolveImage
-): Promise<string | OpenAIContentPart[] | null> => {
+  imageUrls: ReadonlyMap<string, string>
+): string | OpenAIContentPart[] | null => {
   if (typeof content === 'string') {
     return content || null
   }
@@ -61,12 +61,8 @@ const userContent = async (
       if (block.text) {
         parts.push({ type: 'text', text: block.text })
       }
-    } else if (
-      block.type === 'image' &&
-      block.source.type === 'local' &&
-      resolveImage !== undefined
-    ) {
-      const url = await resolveImage(block.source)
+    } else if (block.type === 'image' && block.source.type === 'local') {
+      const url = imageUrls.get(block.source.id)
       if (url) {
         parts.push({ type: 'image_url', image_url: { url } })
       }
@@ -83,13 +79,40 @@ const userContent = async (
 
 /**
  * 转换文本与图片对话。OpenAI 的图片放在 user 消息的 image_url 内容块里，浏览器把本地原件
- * 转成 data URL 后随请求发送。DeepSeek 专属的 latest_reminder、服务端工具、安全审核和
+ * 压缩后转成 data URL 随请求发送。同一张图片只解析一次；消息中的图片并行处理，避免多图或历史图片
+ * 逐张串行编码拖慢请求。DeepSeek 专属的 latest_reminder、服务端工具、安全审核和
  * 标题扩展不下发给 OpenAI 兼容服务；历史思考也不回传。
  */
 export const toOpenAIRequest = async (
   body: CreateMessageRequest,
   resolveImage?: OpenAIResolveImage
 ): Promise<OpenAIRequest> => {
+  const imageUrls = new Map<string, string>()
+  if (resolveImage) {
+    const sources = new Map<string, LocalImageBlockParam['source']>()
+    for (const message of body.messages) {
+      if (message.role !== 'user' || typeof message.content === 'string') {
+        continue
+      }
+      for (const block of message.content) {
+        if (
+          block.type === 'image' &&
+          block.source.type === 'local' &&
+          !sources.has(block.source.id)
+        ) {
+          sources.set(block.source.id, block.source)
+        }
+      }
+    }
+    const resolved = await Promise.all(
+      [...sources].map(async ([id, source]) => [id, await resolveImage(source)] as const)
+    )
+    for (const [id, url] of resolved) {
+      if (url) {
+        imageUrls.set(id, url)
+      }
+    }
+  }
   const messages: OpenAIMessage[] = []
   if (body.system.trim()) {
     messages.push({ role: 'system', content: body.system })
@@ -99,7 +122,7 @@ export const toOpenAIRequest = async (
       continue
     }
     if (message.role === 'user') {
-      const content = await userContent(message.content, resolveImage)
+      const content = userContent(message.content, imageUrls)
       if (content) {
         messages.push({ role: 'user', content })
       }

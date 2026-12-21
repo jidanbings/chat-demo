@@ -4,6 +4,8 @@ export type ApiProtocol = 'deepseek' | 'openai'
 /** 默认接口地址由构建配置注入，运行时可在设置中修改。 */
 export const DEFAULT_API_BASE_URL = __API_ORIGIN__.replace(/\/+$/, '')
 export const DEFAULT_API_MODEL = 'deepseek-flash'
+/** OpenAI 兼容模式下语音识别接口的默认模型，可在 API 设置中修改。 */
+export const DEFAULT_TRANSCRIBE_MODEL = 'whisper-1'
 
 const SCHEME = /^[a-z][a-z\d+.-]*:\/\//i
 

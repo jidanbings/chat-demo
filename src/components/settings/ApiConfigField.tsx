@@ -13,6 +13,7 @@ export const useApiConfigEditor = () => {
   const apiKey = useSettings((state) => state.apiKey)
   const apiBaseUrl = useSettings((state) => state.apiBaseUrl)
   const apiModel = useSettings((state) => state.apiModel)
+  const apiTranscribeModel = useSettings((state) => state.apiTranscribeModel)
   const apiProtocol = useSettings((state) => state.apiProtocol)
   const [editing, setEditing] = useState(false)
   const form = useApiConfigForm(() => setEditing(false))
@@ -20,6 +21,7 @@ export const useApiConfigEditor = () => {
     apiKey,
     apiBaseUrl,
     apiModel,
+    apiTranscribeModel,
     apiProtocol,
     editing,
     setEditing,
@@ -36,7 +38,17 @@ const protocolLabel = (t: ReturnType<typeof useTranslate>, protocol: ApiProtocol
 /** 访客自带的 API 地址、协议、模型和 Key：保存后显示摘要，点编辑才展开表单。 */
 export const ApiConfigField = ({ editor }: { editor: ApiConfigEditor }) => {
   const t = useTranslate()
-  const { apiKey, apiBaseUrl, apiModel, apiProtocol, editing, setEditing, form, showForm } = editor
+  const {
+    apiKey,
+    apiBaseUrl,
+    apiModel,
+    apiTranscribeModel,
+    apiProtocol,
+    editing,
+    setEditing,
+    form,
+    showForm,
+  } = editor
 
   return (
     <div className={styles.cell}>
@@ -72,6 +84,16 @@ export const ApiConfigField = ({ editor }: { editor: ApiConfigEditor }) => {
                 {apiModel}
               </span>
             </div>
+            {apiProtocol === 'openai' ? (
+              <div className={styles.apiConfigSummaryRow}>
+                <span className={styles.apiConfigSummaryLabel}>
+                  {t('apiConfigTranscribeModel')}
+                </span>
+                <span className={styles.apiConfigSummaryValue} title={apiTranscribeModel}>
+                  {apiTranscribeModel}
+                </span>
+              </div>
+            ) : null}
             <div className={styles.apiConfigSummaryRow}>
               <span className={styles.apiConfigSummaryLabel}>{t('apiConfigKey')}</span>
               <span className={styles.apiConfigMask}>{'*'.repeat(apiKey?.length ?? 0)}</span>
@@ -145,6 +167,24 @@ const ApiConfigFormFields = ({ form }: { form: ApiConfigForm }) => {
           </div>
         </div>
       </div>
+      {form.protocol === 'openai' ? (
+        <div className={styles.apiConfigRow}>
+          <label className={styles.label} htmlFor="api-transcribe-model">
+            {t('apiConfigTranscribeModel')}
+          </label>
+          <div className={styles.apiConfigInput}>
+            <input
+              id="api-transcribe-model"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={t('apiConfigTranscribeModelPlaceholder')}
+              value={form.transcribeModel}
+              onChange={(event) => form.setTranscribeModel(event.target.value)}
+            />
+          </div>
+        </div>
+      ) : null}
       <div className={styles.apiConfigRow}>
         <label className={styles.label} htmlFor="api-key">
           {t('apiConfigKey')}
