@@ -1,8 +1,22 @@
 import { ApiError } from './apiError.js'
 import { readServerSentEvents } from './sse.js'
-import type { CreateMessageRequest, MessageStreamEvent, MessageUsage, StopReason } from './types.js'
+import type {
+  CreateMessageRequest,
+  LocalImageBlockParam,
+  MessageParam,
+  MessageStreamEvent,
+  MessageUsage,
+  StopReason,
+} from './types.js'
 
-type OpenAIMessage = { role: 'system' | 'user' | 'assistant'; content: string }
+type OpenAIContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+
+type OpenAIMessage = {
+  role: 'system' | 'user' | 'assistant'
+  content: string | OpenAIContentPart[]
+}
 
 type OpenAIRequest = {
   model: string
@@ -31,20 +45,51 @@ type OpenAIChunk = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const textOf = (
-  content: Extract<CreateMessageRequest['messages'][number], { role: 'user' }>['content']
-) => {
+/** 把本地图片引用解析为 data URL；返回 null 表示原件缺失，跳过该图片。 */
+export type OpenAIResolveImage = (source: LocalImageBlockParam['source']) => Promise<string | null>
+
+const userContent = async (
+  content: Extract<MessageParam, { role: 'user' }>['content'],
+  resolveImage?: OpenAIResolveImage
+): Promise<string | OpenAIContentPart[] | null> => {
   if (typeof content === 'string') {
-    return content
+    return content || null
   }
-  return content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
+  const parts: OpenAIContentPart[] = []
+  for (const block of content) {
+    if (block.type === 'text') {
+      if (block.text) {
+        parts.push({ type: 'text', text: block.text })
+      }
+    } else if (
+      block.type === 'image' &&
+      block.source.type === 'local' &&
+      resolveImage !== undefined
+    ) {
+      const url = await resolveImage(block.source)
+      if (url) {
+        parts.push({ type: 'image_url', image_url: { url } })
+      }
+    }
+  }
+  if (parts.length === 0) {
+    return null
+  }
+  if (parts.every((part) => part.type === 'text')) {
+    return parts.map((part) => (part.type === 'text' ? part.text : '')).join('') || null
+  }
+  return parts
 }
 
 /**
- * 只转换基础文本对话。DeepSeek 专属的 latest_reminder、服务端工具、安全审核和标题扩展
- * 不下发给 OpenAI 兼容服务；历史思考也不回传。
+ * 转换文本与图片对话。OpenAI 的图片放在 user 消息的 image_url 内容块里，浏览器把本地原件
+ * 转成 data URL 后随请求发送。DeepSeek 专属的 latest_reminder、服务端工具、安全审核和
+ * 标题扩展不下发给 OpenAI 兼容服务；历史思考也不回传。
  */
-export const toOpenAIRequest = (body: CreateMessageRequest): OpenAIRequest => {
+export const toOpenAIRequest = async (
+  body: CreateMessageRequest,
+  resolveImage?: OpenAIResolveImage
+): Promise<OpenAIRequest> => {
   const messages: OpenAIMessage[] = []
   if (body.system.trim()) {
     messages.push({ role: 'system', content: body.system })
@@ -54,7 +99,7 @@ export const toOpenAIRequest = (body: CreateMessageRequest): OpenAIRequest => {
       continue
     }
     if (message.role === 'user') {
-      const content = textOf(message.content)
+      const content = await userContent(message.content, resolveImage)
       if (content) {
         messages.push({ role: 'user', content })
       }
@@ -122,6 +167,7 @@ type OpenAIStreamOptions = {
   baseUrl: string
   body: CreateMessageRequest
   signal: AbortSignal
+  resolveImage?: OpenAIResolveImage
 }
 
 /**
@@ -133,7 +179,9 @@ export async function* streamOpenAICompatible({
   baseUrl,
   body,
   signal,
+  resolveImage,
 }: OpenAIStreamOptions): AsyncGenerator<MessageStreamEvent> {
+  const request = await toOpenAIRequest(body, resolveImage)
   let response: Response
   try {
     response = await fetch(`${baseUrl}/chat/completions`, {
@@ -143,7 +191,7 @@ export async function* streamOpenAICompatible({
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       },
-      body: JSON.stringify(toOpenAIRequest(body)),
+      body: JSON.stringify(request),
       signal,
     })
   } catch (error) {

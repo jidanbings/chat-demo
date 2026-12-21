@@ -135,6 +135,17 @@ export type FileBlockParam = {
   source: { type: 'file'; file_id: string }
 }
 
+/**
+ * 仅用于 OpenAI 兼容请求的本地图片引用：浏览器从 IndexedDB 读取原件并转为 data URL，
+ * 不经过 Files API，也不会发送给 DeepSeek 兼容接口。
+ */
+export type LocalImageBlockParam = {
+  type: 'image'
+  source: { type: 'local'; id: string; media_type: string }
+}
+
+export type UserContentBlockParam = FileBlockParam | LocalImageBlockParam | TextBlockParam
+
 /** 接口接受的调用块；历史只回传 kind 为 read_link 的调用 */
 export type ServerToolUseBlockParam = Pick<
   ServerToolUseBlock,
@@ -158,7 +169,7 @@ export type AssistantBlockParam =
 export type MessageParam =
   /** Chat Engine 扩展角色，位于对应 user 前；需服务端支持 latest_reminder。 */
   | { role: 'latest_reminder'; content: string }
-  | { role: 'user'; content: string | (FileBlockParam | TextBlockParam)[] }
+  | { role: 'user'; content: string | UserContentBlockParam[] }
   | { role: 'assistant'; content: AssistantBlockParam[] }
 
 /** 开启联网搜索与边想边搜 */

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { TranslationMessage } from '../../i18n/index.js'
 import { createId } from '../../utils/id.js'
+import type { ApiProtocol } from '../api/endpoint.js'
 import {
   cancelUpload,
   isImage,
@@ -9,6 +10,7 @@ import {
   validateFiles,
   type UploadTask,
 } from '../attachments.js'
+import { useSettings } from '../settings.js'
 import type { FileAttachment } from './types.js'
 
 export type DraftAttachment = {
@@ -77,7 +79,12 @@ export const addDraftFiles = (
     })
   )
   updateDraft(sessionId, (draft) => ({ ...draft, attachments: [...draft.attachments, ...added] }))
-  added.forEach((attachment) => upload(attachment, apiKey))
+  // OpenAI 兼容模式的图片不需要上传到 Files API，发送时直接从本地原件编码。
+  added.forEach((attachment) => {
+    if (!(attachment.isImage && useSettings.getState().apiProtocol === 'openai')) {
+      upload(attachment, apiKey)
+    }
+  })
   return null
 }
 
@@ -93,20 +100,30 @@ export const retryDraftAttachment = (
 }
 
 /** 发送按钮和实际提交共用规则：有内容，且全部附件已上传成功。 */
-export const prepareDraftMessage = (draft: Draft, tasks: Record<string, UploadTask>) => {
+export const prepareDraftMessage = (
+  draft: Draft,
+  tasks: Record<string, UploadTask>,
+  apiProtocol: ApiProtocol
+) => {
   const text = draft.text.trim()
   if (!text && draft.attachments.length === 0) {
     return null
   }
-  const files: (FileAttachment & { serverId: string; blob: Blob })[] = []
+  const files: (FileAttachment & { blob: Blob })[] = []
   for (const attachment of draft.attachments) {
-    const task = tasks[attachment.id]
-    if (task?.status !== 'done' || !task.serverId) {
-      return null
+    let serverId: string | null
+    if (apiProtocol === 'openai' && attachment.isImage) {
+      serverId = null
+    } else {
+      const task = tasks[attachment.id]
+      if (task?.status !== 'done' || !task.serverId) {
+        return null
+      }
+      serverId = task.serverId
     }
     files.push({
       id: attachment.id,
-      serverId: task.serverId,
+      serverId,
       name: attachment.file.name,
       size: attachment.file.size,
       isImage: attachment.isImage,

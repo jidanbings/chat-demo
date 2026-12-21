@@ -1,7 +1,7 @@
 import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
 import { useSettings } from '../settings.js'
 import { ApiError } from './apiError.js'
-import { streamOpenAICompatible } from './openai.js'
+import { streamOpenAICompatible, type OpenAIResolveImage } from './openai.js'
 import { readMessageEvent } from './parseEvent.js'
 import { readServerSentEvents } from './sse.js'
 import type {
@@ -137,11 +137,18 @@ const hasFile = (body: CreateMessageRequest) =>
 export async function* streamMessage(
   apiKey: string,
   body: CreateMessageRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options?: { resolveImage?: OpenAIResolveImage }
 ): AsyncGenerator<MessageStreamEvent> {
   const { apiBaseUrl, apiProtocol } = currentApi()
   if (apiProtocol === 'openai') {
-    yield* streamOpenAICompatible({ apiKey, baseUrl: apiBaseUrl, body, signal })
+    yield* streamOpenAICompatible({
+      apiKey,
+      baseUrl: apiBaseUrl,
+      body,
+      signal,
+      resolveImage: options?.resolveImage,
+    })
     return
   }
   const response = await request(`${apiBaseUrl}/anthropic/v1/messages`, {

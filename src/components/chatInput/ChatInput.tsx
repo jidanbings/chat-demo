@@ -45,7 +45,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const draft = useDrafts((state) => state.drafts.get(sessionId) ?? EMPTY_DRAFT)
   const { text, attachments } = draft
   const setText = (value: string) => setDraftText(sessionId, value)
-  const draftReady = useUploads((state) => prepareDraftMessage(draft, state.tasks) !== null)
+  const apiProtocol = useSettings((state) => state.apiProtocol)
+  const draftReady = useUploads(
+    (state) => prepareDraftMessage(draft, state.tasks, apiProtocol) !== null
+  )
   const streaming = useChatStore(
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
   )
@@ -136,7 +139,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     if (
       useChatStore.getState().importingHistory ||
       voice.status !== 'idle' ||
-      !prepareDraftMessage(getDraft(sessionId), useUploads.getState().tasks)
+      !prepareDraftMessage(
+        getDraft(sessionId),
+        useUploads.getState().tasks,
+        useSettings.getState().apiProtocol
+      )
     ) {
       return
     }

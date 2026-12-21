@@ -122,13 +122,13 @@ export const zh = {
   apiConfigSaveAnywayHint: '如果服务商不支持 /models，可以跳过验证直接保存。',
   apiConfigHint: 'API Key 和地址仅保存在当前浏览器，浏览器会直接请求你填写的地址。',
   apiConfigCompatibility:
-    'DeepSeek 兼容使用 /anthropic/v1/messages；OpenAI 兼容使用 /chat/completions，仅支持基础文本对话，联网搜索、附件和语音等扩展不可用。',
+    'DeepSeek 兼容使用 /anthropic/v1/messages；OpenAI 兼容使用 /chat/completions，支持文本和图片对话（需选择支持视觉的模型），联网搜索、非图片附件和语音等扩展不可用。',
   apiConfigCorsHint: '服务商需允许来自本页面的跨域请求（CORS）。',
   apiConfigUrlInvalid: '请输入有效的 http(s) API 地址，不要包含账号密码、查询参数或锚点',
   apiConfigModelRequired: '请输入模型名称',
   apiConfigKeyRequired: '请输入 API Key',
   openAICompatibleUnsupported:
-    'OpenAI 兼容模式暂不支持该功能，请移除附件或切换到 DeepSeek 兼容接口。',
+    'OpenAI 兼容模式暂不支持该功能，请移除非图片附件或切换到 DeepSeek 兼容接口。',
   historyImport: '导入历史对话',
   historyImportConfirm: '确认导入',
   historyImportConfirmTitle: '确认导入历史对话？',

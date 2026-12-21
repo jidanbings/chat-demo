@@ -1,6 +1,7 @@
 import type {
   AssistantBlockParam,
   FileBlockParam,
+  LocalImageBlockParam,
   MessageParam,
   MessageStreamEvent,
   OutputBlockStart,
@@ -16,19 +17,35 @@ import type {
 } from './types.js'
 
 /**
- * 文件按 Files API 的 file_id（附件的 serverId）引用：图片用 image 块，其余用 document 块。
+ * DeepSeek：文件按 Files API 的 file_id（附件的 serverId）引用，图片用 image 块，其余用 document 块。
+ * OpenAI 兼容：图片改用本地引用，稍后由浏览器转成 data URL；其余附件不进入请求。
  * 发送前 streamReply 会先补齐 serverId；仍为 null 的是本地没有原件的附件，不进入请求。
  */
-const toFileBlocks = (files: FileAttachment[]): FileBlockParam[] =>
-  files.flatMap(({ serverId, isImage }) =>
-    serverId
-      ? [
-          {
-            type: isImage ? 'image' : 'document',
-            source: { type: 'file', file_id: serverId },
-          },
-        ]
-      : []
+const toFileBlocks = (
+  files: FileAttachment[],
+  localImages: boolean
+): (FileBlockParam | LocalImageBlockParam)[] =>
+  files.flatMap(
+    ({ id, serverId, isImage, mimeType }): (FileBlockParam | LocalImageBlockParam)[] => {
+      if (localImages) {
+        return isImage
+          ? [
+              {
+                type: 'image' as const,
+                source: { type: 'local' as const, id, media_type: mimeType },
+              },
+            ]
+          : []
+      }
+      return serverId
+        ? [
+            {
+              type: isImage ? ('image' as const) : ('document' as const),
+              source: { type: 'file' as const, file_id: serverId },
+            },
+          ]
+        : []
+    }
   )
 
 const toReplyBlock = (block: OutputBlockStart, now: number): ReplyBlock | null => {
@@ -185,8 +202,7 @@ export const canContinueReply = (reply: AssistantMessage): boolean => {
     return false
   }
   return (
-    reply.status === 'stopped' ||
-    (reply.status === 'done' && reply.stopReason === 'max_tokens')
+    reply.status === 'stopped' || (reply.status === 'done' && reply.stopReason === 'max_tokens')
   )
 }
 
@@ -202,8 +218,8 @@ const isUsableReply = (message: Message): message is AssistantMessage =>
   getReplyText(message) !== ''
 
 /** 有文件时用内容块数组：先文件后文本，文件按 Files API 的 file_id 引用 */
-const toUserParam = ({ content, files }: UserMessage): MessageParam => {
-  const blocks = toFileBlocks(files)
+const toUserParam = ({ content, files }: UserMessage, localImages: boolean): MessageParam => {
+  const blocks = toFileBlocks(files, localImages)
   return blocks.length === 0
     ? { role: 'user', content }
     : {
@@ -305,9 +321,11 @@ export const toRequestMessages = (
   question: UserMessage,
   prefix?: AssistantMessage,
   thinking = prefix?.thinking ?? false,
-  latestReminder?: string
+  latestReminder?: string,
+  options: { localImages?: boolean } = {}
 ): MessageParam[] => {
   const messages: MessageParam[] = []
+  const localImages = options.localImages ?? false
   let previousReminder: string | undefined
   const appendReminder = (reminder: string | undefined) => {
     // 仅在当前分支首次出现或内容变化时插入快照；缺少快照的消息保持原有内容。
@@ -318,14 +336,14 @@ export const toRequestMessages = (
   }
   for (const [user, reply] of getContextRounds(history)) {
     // 历史提问没有文字、附件也都没有 serverId 时，提问为空，连同回答一起省略。
-    if (!user.content && toFileBlocks(user.files).length === 0) {
+    if (!user.content && toFileBlocks(user.files, localImages).length === 0) {
       continue
     }
     appendReminder(reply.latestReminder)
-    messages.push(toUserParam(user), toAssistantParam(reply))
+    messages.push(toUserParam(user, localImages), toAssistantParam(reply))
   }
   appendReminder(latestReminder)
-  messages.push(toUserParam(question))
+  messages.push(toUserParam(question, localImages))
   if (prefix?.prefix) {
     const assistant = toAssistantParam(prefix, true, thinking)
     // 没有非空白正文或有效思考时直接重发原问题，避免服务端拒绝空 Prefill。

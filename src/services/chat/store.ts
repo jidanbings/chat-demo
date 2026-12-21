@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
+import { imageBlobToDataUrl } from '../../utils/imageDataUrl.js'
 import { ApiError, streamMessage } from '../api/client.js'
-import type { CreateMessageRequest } from '../api/types.js'
+import type { CreateMessageRequest, LocalImageBlockParam } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
   cancelUpload,
@@ -557,7 +558,11 @@ export const sendMessage = (targetSessionId: string | null) => {
   if (get().importingHistory || !get().ready) {
     return false
   }
-  const prepared = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)
+  const prepared = prepareDraftMessage(
+    getDraft(targetSessionId),
+    useUploads.getState().tasks,
+    useSettings.getState().apiProtocol
+  )
   if (!prepared) {
     return false
   }
@@ -599,8 +604,8 @@ export const sendMessage = (targetSessionId: string | null) => {
     files: files.map(({ id, serverId, name, size, isImage, mimeType }) => ({
       id,
       serverId,
-      // 草稿附件已上传成功，每张图片都在上传前检查过长边，超限的已缩小。
-      imageSizeChecked: isImage,
+      // DeepSeek 的图片在上传前已检查长边并缩小；OpenAI 的内嵌图片在发送前编码时处理。
+      imageSizeChecked: isImage && serverId !== null,
       name,
       size,
       isImage,
@@ -834,6 +839,13 @@ const prepareFiles = async (sessionId: string, request: Request, signal: AbortSi
   // 服务端判定 file_id 失效时会清掉会话里的 serverId，先用最新消息替换请求快照，
   // 否则快照里仍是旧 id，补传会直接复用它。
   request = refreshRequest(sessionId, request)
+  if (useSettings.getState().apiProtocol === 'openai') {
+    // OpenAI 兼容模式没有 Files API：图片直接用本地原件，非图片附件仍不支持。
+    if (request.question.files.some((file) => !file.isImage)) {
+      throw new ApiError('http', { key: 'openAICompatibleUnsupported' }, 400)
+    }
+    return request
+  }
   const apiKey = useSettings.getState().apiKey ?? ''
   const serverIds = new Map<string, string>()
   // 停止生成立即生效；上传本身不取消（输入框与其他消息可能共用同一任务），完成后照常写回 serverId
@@ -916,6 +928,25 @@ const collectServerFileIds = (request: Request): Set<string> => {
     add(user.files)
   }
   return ids
+}
+
+/**
+ * OpenAI 兼容模式的内嵌图片：优先取尚未落盘的 pendingFiles（刚发送的草稿），
+ * 否则读取 IndexedDB 中的本地原件，再转成 data URL。原件缺失（导入时没有图片）返回 null。
+ */
+const loadInlineImage = async (
+  sessionId: string,
+  source: LocalImageBlockParam['source'],
+  signal: AbortSignal
+): Promise<string | null> => {
+  throwIfAborted(signal)
+  const pending = pendingFiles.get(sessionId)?.find((file) => file.id === source.id)?.blob
+  const blob = pending ?? (await db.loadFile(source.id))
+  if (!blob) {
+    return null
+  }
+  throwIfAborted(signal)
+  return imageBlobToDataUrl(blob, { mimeType: source.media_type, signal })
 }
 
 /**
@@ -1015,12 +1046,14 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
+        const localImages = useSettings.getState().apiProtocol === 'openai'
         const messages = toRequestMessages(
           prepared.history,
           prepared.question,
           prepared.prefix,
           initial.thinking ?? false,
-          latestReminder
+          latestReminder,
+          { localImages }
         )
         const events = streamMessage(
           useSettings.getState().apiKey ?? '',
@@ -1033,7 +1066,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             tools: serverTools(initial.search ?? false),
             ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
           },
-          controller.signal
+          controller.signal,
+          localImages
+            ? {
+                resolveImage: (source) => loadInlineImage(sessionId, source, controller.signal),
+              }
+            : undefined
         )
         const blockIndexes = new Map<number, number>()
         for await (const event of events) {
